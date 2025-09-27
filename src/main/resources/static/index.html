@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Speed Test</title></head>
+<body>
+<h1>Basit Speed Test</h1>
+<button id="start">Başlat</button>
+<pre id="out"></pre>
+
+<script>
+    const out = txt => { document.getElementById('out').textContent += txt + '\n'; }
+
+    async function measureLatency() {
+        return new Promise((resolve) => {
+            const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/ping');
+            ws.onopen = () => {
+                let start = performance.now();
+                ws.send(JSON.stringify({t: start}));
+            };
+            ws.onmessage = (ev) => {
+                let now = performance.now();
+                const msg = JSON.parse(ev.data);
+                const rtt = now - msg.t;
+                ws.close();
+                resolve(rtt); // ms
+            };
+            ws.onerror = () => resolve(null);
+        });
+    }
+
+    async function measureDownload(sizeBytes = 5_000_000, parallel = 4) {
+        const start = performance.now();
+        const promises = [];
+        for (let i=0; i<parallel; i++) {
+            const url = `/test/download?size=${sizeBytes}&r=${Math.random()}`; // cachebust
+            promises.push(fetch(url).then(r => r.arrayBuffer()).then(buf => buf.byteLength));
+        }
+        const sizes = await Promise.all(promises);
+        const totalBytes = sizes.reduce((a,b)=>a+b,0);
+        const seconds = (performance.now() - start) / 1000;
+        const mbps = (totalBytes * 8) / 1_000_000 / seconds;
+        return { totalBytes, seconds, mbps };
+    }
+
+    async function measureUpload(sizeBytes = 5_000_000) {
+        // Büyük blob oluştur
+        const arr = new Uint8Array(sizeBytes);
+        arr.fill(1); // crypto.getRandomValues yerine doldurma
+        const blob = new Blob([arr.buffer]);
+
+        const start = performance.now();
+        const res = await fetch('/test/upload', {
+            method: 'POST',
+            headers: {'Content-Type':'application/octet-stream'},
+            body: blob
+        });
+        const seconds = (performance.now() - start) / 1000;
+        const mbps = (sizeBytes * 8) / 1_000_000 / seconds;
+        return { sizeBytes, seconds, mbps, res: await res.text() };
+    }
+
+    document.getElementById('start').onclick = async () => {
+        document.getElementById('out').textContent = ""; // eski çıktıyı temizle
+
+        out('Latency ölçülüyor...');
+        const latency = await measureLatency();
+        out(`Latency (RTT): ${latency ? latency.toFixed(2) + ' ms' : 'hata'}`);
+
+        out('Download ölçülüyor...');
+        const dl = await measureDownload(5_000_000, 4);
+        out(`Download: ${dl.mbps.toFixed(2)} Mbps (toplam ${dl.totalBytes} bytes, ${dl.seconds.toFixed(2)} s)`);
+
+        out('Upload ölçülüyor...');
+        const ul = await measureUpload(5_000_000);
+        out(`Upload: ${ul.mbps.toFixed(2)} Mbps (${ul.sizeBytes} bytes, ${ul.seconds.toFixed(2)} s)`);
+    };
+</script>
+</body>
+</html>
